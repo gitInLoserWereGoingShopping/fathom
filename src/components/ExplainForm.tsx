@@ -26,6 +26,7 @@ type ExplainResponse = {
   variantId?: string;
   message?: string;
   limitScope?: "cached" | "generate";
+  failureSource?: "server" | "model";
 };
 
 export function ExplainForm() {
@@ -36,16 +37,26 @@ export function ExplainForm() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<ExplainResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [statusExpanded, setStatusExpanded] = useState(false);
+  const [statusChecking, setStatusChecking] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusState, setStatusState] = useState<
+    "idle" | "checking" | "awake" | "napping"
+  >("idle");
+  const [modelState, setModelState] = useState<
+    "idle" | "awake" | "napping" | "unknown"
+  >("idle");
   const [activeTheme, setActiveTheme] = useState("space");
   const [artLayer, setArtLayer] = useState<"a" | "b">("a");
-  const [signalSelection, setSignalSelection] = useState<
-    "helpful" | "tooComplex" | "branched" | null
-  >(null);
+  const [signalSelection, setSignalSelection] = useState<"helpful" | null>(null);
   const [signalStatus, setSignalStatus] = useState<
     "idle" | "sending" | "sent" | "error"
   >("idle");
   const [loadingStep, setLoadingStep] = useState(0);
   const [reportOpen, setReportOpen] = useState(false);
+  const [reportCategory, setReportCategory] = useState<
+    "unsafe" | "incorrect" | "too_complex" | "other"
+  >("unsafe");
   const [reportReason, setReportReason] = useState("");
   const [rateLimitMessage, setRateLimitMessage] = useState<string | null>(null);
   const [generationLimited, setGenerationLimited] = useState(false);
@@ -53,6 +64,7 @@ export function ExplainForm() {
     "idle" | "sending" | "sent" | "error" | "limited"
   >("idle");
   const [reportMessage, setReportMessage] = useState<string | null>(null);
+  const [reportValidationError, setReportValidationError] = useState(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -279,13 +291,19 @@ export function ExplainForm() {
   ) {
     const startedAt = Date.now();
     setError(null);
+    setStatusExpanded(false);
+    setStatusMessage(null);
+    setStatusState("idle");
+    setModelState("idle");
     setRateLimitMessage(null);
     setSignalSelection(null);
     setSignalStatus("idle");
     setReportStatus("idle");
     setReportMessage(null);
     setReportOpen(false);
+    setReportCategory("unsafe");
     setReportReason("");
+    setReportValidationError(false);
     setActiveTheme(themeOverride ?? classifyDomain(nextQuery ?? query));
     const queryValue = nextQuery ?? query;
     let loadingTimer: number | null = null;
@@ -297,49 +315,120 @@ export function ExplainForm() {
     const forceLimit =
       typeof window !== "undefined" &&
       window.localStorage.getItem("fathom_force_limit") === "1";
-    const endpoint = forceLimit ? "/api/explain?forceLimit=1" : "/api/explain";
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: queryValue, level, mode }),
-    });
+    const forceFailure =
+      typeof window !== "undefined" &&
+      window.localStorage.getItem("fathom_force_failure") === "1";
+    const forceModelFailure =
+      typeof window !== "undefined" &&
+      window.localStorage.getItem("fathom_force_model_failure") === "1";
+    const params = new URLSearchParams();
+    if (forceLimit) params.set("forceLimit", "1");
+    if (forceFailure) params.set("forceFailure", "1");
+    if (forceModelFailure) params.set("forceModelFailure", "1");
+    const endpoint = params.toString()
+      ? `/api/explain?${params.toString()}`
+      : "/api/explain";
 
-    if (loadingTimer !== null) {
-      window.clearTimeout(loadingTimer);
-    }
+    let shouldDelay = true;
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: queryValue, level, mode }),
+      });
 
-    const data = (await response.json().catch(() => ({}))) as ExplainResponse;
-    if (response.status === 429) {
-      setRateLimitMessage(
-        data.message ?? "Too many requests. Please try again shortly.",
-      );
-      setError(null);
-      setResult(null);
-      if (data.limitScope === "generate") {
-        setGenerationLimited(true);
+      const data = (await response.json().catch(() => ({}))) as ExplainResponse;
+      if (response.status === 429) {
+        setRateLimitMessage(
+          data.message ?? "Too many requests. Please try again shortly.",
+        );
+        setError(null);
+        setResult(null);
+        shouldDelay = false;
+        if (data.limitScope === "generate") {
+          setGenerationLimited(true);
+        }
+        return;
+      } else if (!response.ok || data.status === "failed") {
+        setError(
+          data.message ?? "Something went wrong generating the explanation.",
+        );
+        if (data.failureSource === "model") {
+          setModelState("napping");
+        } else if (data.failureSource === "server") {
+          setModelState("unknown");
+        }
+        setResult(null);
+        shouldDelay = false;
+      } else {
+        setResult(data);
+        if (data.cacheHit === false) {
+          setGenerationLimited(false);
+        }
       }
+    } catch (error) {
+      setError("We couldn’t reach the server. Please try again.");
+      setResult(null);
+      setModelState("unknown");
+      shouldDelay = false;
+    } finally {
+      if (loadingTimer !== null) {
+        window.clearTimeout(loadingTimer);
+      }
+
+      const minDelayMs = 4000;
+      const elapsed = Date.now() - startedAt;
+      if (loadingShown && shouldDelay && elapsed < minDelayMs) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, minDelayMs - elapsed),
+        );
+      }
+
       setLoading(false);
-      return;
-    } else if (!response.ok || data.status === "failed") {
-      setError(data.message ?? "Something went wrong.");
-      setResult(null);
-    } else {
-      setResult(data);
-      if (data.cacheHit === false) {
-        setGenerationLimited(false);
-      }
     }
-
-    const minDelayMs = 4000;
-    const elapsed = Date.now() - startedAt;
-    if (loadingShown && elapsed < minDelayMs) {
-      await new Promise((resolve) => setTimeout(resolve, minDelayMs - elapsed));
-    }
-
-    setLoading(false);
   }
 
-  async function sendSignal(signalType: "helpful" | "tooComplex") {
+  async function checkServerStatus() {
+    setStatusExpanded(true);
+    setStatusChecking(true);
+    setStatusMessage(null);
+    setStatusState("checking");
+    try {
+      const response = await fetch("/api/health", { method: "GET" });
+      if (!response.ok) {
+        throw new Error("unavailable");
+      }
+      const data = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+      };
+      if (data.ok) {
+        setStatusMessage("Looks like the server is awake. Try again.");
+        setStatusState("awake");
+        setModelState((current) =>
+          current === "unknown" ? "awake" : current,
+        );
+      } else {
+        setStatusMessage(
+          "Looks like the server / teacher is napping. Check again later.",
+        );
+        setStatusState("napping");
+      }
+    } catch (error) {
+      setStatusMessage(
+        "Looks like the server / teacher is napping. Check again later.",
+      );
+      setStatusState("napping");
+    } finally {
+      setStatusChecking(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!error || statusChecking || statusExpanded) return;
+    void checkServerStatus();
+  }, [error, statusChecking, statusExpanded]);
+
+  async function sendSignal(signalType: "helpful") {
     if (!result?.explanationId) return;
     setSignalStatus("sending");
     try {
@@ -362,7 +451,7 @@ export function ExplainForm() {
     }
   }
 
-  function handleSignalClick(signalType: "helpful" | "tooComplex") {
+  function handleSignalClick(signalType: "helpful") {
     if (signalSelection === signalType) return;
     setSignalSelection(signalType);
     void sendSignal(signalType);
@@ -370,11 +459,13 @@ export function ExplainForm() {
 
   async function submitReport() {
     if (!result?.explanationId) return;
-    if (reportReason.trim().length < 8) {
-      setReportStatus("error");
+    const trimmedReason = reportReason.trim();
+    if (reportCategory === "unsafe" && trimmedReason.length < 8) {
+      setReportValidationError(true);
       return;
     }
     setReportStatus("sending");
+    setReportValidationError(false);
     try {
       const response = await fetch("/api/reports", {
         method: "POST",
@@ -382,7 +473,8 @@ export function ExplainForm() {
         body: JSON.stringify({
           explanationId: result.explanationId,
           variantId: result.variantId,
-          reason: reportReason.trim(),
+          category: reportCategory,
+          reason: trimmedReason.length > 0 ? trimmedReason : undefined,
         }),
       });
       if (response.status === 429) {
@@ -398,7 +490,9 @@ export function ExplainForm() {
         "Thanks for flagging this. The response was hidden and sent for review.",
       );
       setResult(null);
+      setReportCategory("unsafe");
       setReportReason("");
+      setReportValidationError(false);
       setReportOpen(false);
     } catch (error) {
       setReportStatus("error");
@@ -495,7 +589,83 @@ export function ExplainForm() {
             </div>
           ) : null}
         </div>
-        {error ? <p className="error-text">{error}</p> : null}
+        {error ? (
+          <div
+            className={`error-banner ${statusExpanded ? "expanded" : ""}`}
+            role="alert"
+          >
+            <p className="error-text">{error}</p>
+            <p className="muted">
+              Sometimes the servers are taking a nap. Let’s check their status.
+            </p>
+            <div className="status-details">
+              <p className="status-row">
+                <span
+                  className={`status-dot ${
+                    statusState === "checking" ? "checking" : ""
+                  } ${
+                    statusState === "awake"
+                      ? "awake"
+                      : statusState === "napping"
+                        ? "napping"
+                        : ""
+                  }`}
+                  aria-hidden="true"
+                />
+                Server status:{" "}
+                {statusState === "awake"
+                  ? "awake"
+                  : statusState === "napping"
+                    ? "napping"
+                    : statusState === "checking"
+                      ? "checking"
+                      : "unknown"}
+              </p>
+              <p className="status-row">
+                <span
+                  className={`status-dot ${
+                    modelState === "awake"
+                      ? "awake"
+                      : modelState === "napping"
+                        ? "napping"
+                        : ""
+                  }`}
+                  aria-hidden="true"
+                />
+                Science teacher status:{" "}
+                {modelState === "awake"
+                  ? "awake"
+                  : modelState === "napping"
+                    ? "napping"
+                    : modelState === "unknown"
+                      ? "unknown"
+                      : "unknown"}
+              </p>
+            </div>
+            <div className="actions">
+              <button
+                className="btn secondary"
+                onClick={() => handleSubmit("default")}
+                disabled={loading || query.trim().length < 2}
+              >
+                Try again
+              </button>
+              <button
+                className="status-pill"
+                type="button"
+                onClick={() => checkServerStatus()}
+                disabled={statusChecking}
+              >
+                {statusChecking ? "Checking status..." : "Check status"}
+              </button>
+            </div>
+            {statusExpanded ? (
+              <p className="status-message">
+                {statusMessage ?? "Pinging the server..."}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         {reportMessage ? <p className="muted">{reportMessage}</p> : null}
       </section>
 
@@ -570,23 +740,10 @@ export function ExplainForm() {
               </button>
               <button
                 className="btn secondary"
-                onClick={() => handleSignalClick("tooComplex")}
-                disabled={
-                  !result.explanationId ||
-                  signalSelection === "tooComplex" ||
-                  signalStatus === "sending"
-                }
-              >
-                {signalSelection === "tooComplex"
-                  ? "Too complex ✓"
-                  : "Too complex"}
-              </button>
-              <button
-                className="btn secondary"
                 onClick={() => setReportOpen(true)}
                 disabled={!result.explanationId || signalStatus === "sending"}
               >
-                Report unsafe
+                Report
               </button>
             </div>
             {signalStatus === "error" ? (
@@ -594,17 +751,75 @@ export function ExplainForm() {
             ) : null}
             {reportOpen ? (
               <div className="report-box">
-                <label className="label" htmlFor="report-reason">
-                  What felt unsafe?
-                </label>
-                <textarea
-                  id="report-reason"
-                  className="input"
-                  rows={3}
-                  placeholder="Describe the issue so we can review it."
-                  value={reportReason}
-                  onChange={(event) => setReportReason(event.target.value)}
-                />
+                <label className="label">Why are you reporting?</label>
+                <div className="report-options">
+                  {[
+                    { id: "unsafe", label: "Unsafe" },
+                    { id: "incorrect", label: "Incorrect" },
+                    { id: "too_complex", label: "Too complex" },
+                    { id: "other", label: "Other" },
+                  ].map((option) => (
+                    <button
+                      key={option.id}
+                      className={`report-pill ${
+                        reportCategory === option.id ? "active" : ""
+                      }`}
+                      type="button"
+                      onClick={() => {
+                        setReportCategory(
+                          option.id as
+                            | "unsafe"
+                            | "incorrect"
+                            | "too_complex"
+                            | "other",
+                        );
+                        setReportValidationError(false);
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                {reportCategory === "unsafe" ? (
+                  <>
+                    <label className="label" htmlFor="report-reason">
+                      What felt unsafe?
+                    </label>
+                    <textarea
+                      id="report-reason"
+                      className="input"
+                      rows={3}
+                      placeholder="Describe the issue so we can review it."
+                      value={reportReason}
+                      onChange={(event) => {
+                        setReportReason(event.target.value);
+                        setReportValidationError(false);
+                      }}
+                    />
+                    {reportValidationError ? (
+                      <p className="error-text">
+                        Please add a few details so we can review it.
+                      </p>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <label className="label" htmlFor="report-reason">
+                      Add details (optional)
+                    </label>
+                    <textarea
+                      id="report-reason"
+                      className="input"
+                      rows={2}
+                      placeholder="Optional context to help review."
+                      value={reportReason}
+                      onChange={(event) => {
+                        setReportReason(event.target.value);
+                        setReportValidationError(false);
+                      }}
+                    />
+                  </>
+                )}
                 <div className="actions">
                   <button
                     className="btn"
@@ -612,7 +827,8 @@ export function ExplainForm() {
                     onClick={submitReport}
                     disabled={
                       reportStatus === "sending" ||
-                      reportReason.trim().length < 8
+                      (reportCategory === "unsafe" &&
+                        reportReason.trim().length < 8)
                     }
                   >
                     {reportStatus === "sending"

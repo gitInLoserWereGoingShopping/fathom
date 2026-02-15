@@ -21,10 +21,10 @@ export default async function FlowDetailPage({
   params,
   searchParams,
 }: {
-  params: { id: string };
-  searchParams: { secret?: string };
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ secret?: string }>;
 }) {
-  const secret = searchParams.secret ?? "";
+  const [{ id }, { secret = "" }] = await Promise.all([params, searchParams]);
 
   if (!isAdminSecretValid(secret)) {
     return (
@@ -35,8 +35,16 @@ export default async function FlowDetailPage({
     );
   }
 
+  if (!id) {
+    return (
+      <div className="page">
+        <h1>Flow run not found</h1>
+      </div>
+    );
+  }
+
   const flow = await prisma.flowRun.findUnique({
-    where: { id: params.id },
+    where: { id },
   });
 
   if (!flow) {

@@ -6,9 +6,9 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { applySessionCookie, ensureSessionId } from "@/lib/session";
 
 const SignalSchema = z.object({
-  explanationId: z.string().min(1).optional(),
+  explanationId: z.string().min(1),
   variantId: z.string().min(1).optional(),
-  signalType: z.enum(["helpful", "tooComplex", "branched"]),
+  signalType: z.enum(["helpful"]),
 });
 
 export async function POST(request: Request) {
@@ -40,17 +40,57 @@ export async function POST(request: Request) {
     return applySessionCookie(response, session);
   }
 
-  const signal = await prisma.signal.create({
-    data: {
+  const signalType = parsed.data.signalType;
+  const variantId = parsed.data.variantId ?? null;
+  const sessionId = session.id;
+
+  const existingSignal = await prisma.signal.findFirst({
+    where: {
+      sessionId,
       explanationId: parsed.data.explanationId,
-      variantId: parsed.data.variantId,
-      signalType: parsed.data.signalType,
+      variantId,
     },
   });
 
-  if (parsed.data.signalType === "helpful" && parsed.data.variantId) {
+  if (existingSignal) {
+    if (existingSignal.signalType !== signalType) {
+      await prisma.signal.update({
+        where: { id: existingSignal.id },
+        data: { signalType },
+      });
+
+      if (variantId) {
+        if (existingSignal.signalType === "helpful") {
+          await prisma.explanationVariant.update({
+            where: { id: variantId },
+            data: { helpfulScore: { decrement: 1 } },
+          });
+        }
+        if (signalType === "helpful") {
+          await prisma.explanationVariant.update({
+            where: { id: variantId },
+            data: { helpfulScore: { increment: 1 } },
+          });
+        }
+      }
+    }
+
+    const response = NextResponse.json({ ok: true, id: existingSignal.id });
+    return applySessionCookie(response, session);
+  }
+
+  const signal = await prisma.signal.create({
+    data: {
+      sessionId,
+      explanationId: parsed.data.explanationId,
+      variantId,
+      signalType,
+    },
+  });
+
+  if (signalType === "helpful" && variantId) {
     await prisma.explanationVariant.update({
-      where: { id: parsed.data.variantId },
+      where: { id: variantId },
       data: { helpfulScore: { increment: 1 } },
     });
   }

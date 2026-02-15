@@ -17,9 +17,9 @@ type FlowRunRow = {
 export default async function AdminFlowsPage({
   searchParams,
 }: {
-  searchParams: { secret?: string };
+  searchParams: Promise<{ secret?: string }>;
 }) {
-  const secret = searchParams.secret ?? "";
+  const { secret = "" } = await searchParams;
 
   if (!isAdminSecretValid(secret)) {
     return (

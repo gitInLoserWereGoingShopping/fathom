@@ -64,11 +64,14 @@ model Signal {
   id           String              @id @default(uuid())
   createdAt    DateTime            @default(now())
   signalType   String
+  sessionId    String
   explanationId String?
   variantId    String?
   explanation  Explanation?        @relation(fields: [explanationId], references: [id])
   variant      ExplanationVariant? @relation(fields: [variantId], references: [id])
 
+  @@unique([sessionId, explanationId, variantId])
+  @@index([sessionId])
   @@index([explanationId])
   @@index([variantId])
 }
@@ -77,9 +80,10 @@ model Report {
   id            String   @id @default(uuid())
   createdAt     DateTime @default(now())
   status        String   @default("open")
+  category      String   @default("unsafe")
   explanationId String
   variantId     String?
-  reason        String
+  reason        String?
   reporterIp    String?
 
   explanation   Explanation @relation(fields: [explanationId], references: [id])
