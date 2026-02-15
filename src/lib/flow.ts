@@ -20,6 +20,7 @@ export type FlowResult = {
   explanationId?: string;
   variantId?: string;
   message?: string;
+  failureSource?: "server" | "model";
 };
 
 type FlowTrace = {
@@ -154,6 +155,8 @@ export async function runFlow(params: {
   level: ExplanationLevel;
   mode?: FlowMode;
   forceGenerate?: boolean;
+  simulateFailure?: boolean;
+  simulateModelFailure?: boolean;
 }) {
   const mode = params.mode ?? "default";
   const sanitizedQuery = sanitizeQuery(params.rawQuery);
@@ -176,6 +179,7 @@ export async function runFlow(params: {
     },
   };
 
+  let modelCallAttempted = false;
   try {
     const { canonicalTopic, canonicalKey } = canonicalize(sanitizedQuery);
     const groupKey = buildGroupKey(
@@ -271,6 +275,14 @@ export async function runFlow(params: {
 
     trace.promptBuild = prompt;
 
+    if (params.simulateFailure) {
+      throw new Error("Simulated upstream API failure.");
+    }
+
+    modelCallAttempted = true;
+    if (params.simulateModelFailure) {
+      throw new Error("Simulated model outage.");
+    }
     const rawOutput = await callOpenAI({
       systemPrompt: prompt.systemPrompt,
       userPrompt: prompt.userPrompt,
@@ -391,6 +403,7 @@ export async function runFlow(params: {
     } satisfies FlowResult;
   } catch (error) {
     trace.error = error instanceof Error ? error.message : "Unknown error";
+    const failureSource = modelCallAttempted ? "model" : "server";
 
     const flowRun = await prisma.flowRun.create({
       data: {
@@ -411,6 +424,7 @@ export async function runFlow(params: {
       flowRunId: flowRun.id,
       message:
         "Something went wrong while generating the explanation. Please try again in a moment.",
+      failureSource,
     } satisfies FlowResult;
   }
 }

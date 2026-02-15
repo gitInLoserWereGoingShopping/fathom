@@ -12,6 +12,8 @@ export async function POST(request: Request) {
   const clientIp = getClientIp(request);
   const { searchParams } = new URL(request.url);
   const forceLimit = searchParams.get("forceLimit");
+  const forceFailure = searchParams.get("forceFailure");
+  const forceModelFailure = searchParams.get("forceModelFailure");
   const body = await request.json().catch(() => null);
   const parsed = ExplainRequestSchema.safeParse(body);
 
@@ -81,12 +83,23 @@ export async function POST(request: Request) {
     return applySessionCookie(response, session);
   }
 
+  const simulateFailure =
+    process.env.FATHOM_FORCE_FAILURE === "1" ||
+    (process.env.NODE_ENV !== "production" && forceFailure === "1");
+  const simulateModelFailure =
+    process.env.FATHOM_FORCE_MODEL_FAILURE === "1" ||
+    (process.env.NODE_ENV !== "production" && forceModelFailure === "1");
+
   const result = await runFlow({
     rawQuery: sanitizedQuery,
     level: parsed.data.level,
     mode: parsed.data.mode ?? "default",
+    simulateFailure,
+    simulateModelFailure,
   });
 
-  const response = NextResponse.json(result);
+  const response = NextResponse.json(result, {
+    status: result.status === "failed" ? 502 : 200,
+  });
   return applySessionCookie(response, session);
 }

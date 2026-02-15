@@ -5,9 +5,9 @@ import { AdminReportActions } from "@/components/AdminReportActions";
 export default async function AdminReportsPage({
   searchParams,
 }: {
-  searchParams: { secret?: string };
+  searchParams: Promise<{ secret?: string }>;
 }) {
-  const secret = searchParams.secret ?? "";
+  const { secret = "" } = await searchParams;
 
   if (!isAdminSecretValid(secret)) {
     return (
@@ -26,6 +26,8 @@ export default async function AdminReportsPage({
     },
   });
 
+  const isDev = process.env.NODE_ENV !== "production";
+
   return (
     <div className="page">
       <header className="hero">
@@ -36,6 +38,32 @@ export default async function AdminReportsPage({
       </header>
 
       <div className="stack">
+        {isDev ? (
+          <section className="card">
+            <h3>Dev Tools</h3>
+            <p className="muted">
+              Create a test report for quick admin QA.
+            </p>
+            <form
+              method="POST"
+              action={`/api/admin/reports/test?secret=${encodeURIComponent(
+                secret,
+              )}`}
+            >
+              <button className="btn" type="submit">
+                Create test report
+              </button>
+            </form>
+          </section>
+        ) : null}
+        {reports.length === 0 ? (
+          <section className="card">
+            <h3>No reports yet</h3>
+            <p className="muted">
+              When users flag an answer, it will appear here for review.
+            </p>
+          </section>
+        ) : null}
         {reports.map((report) => (
           <section key={report.id} className="card">
             <h3>Report</h3>
@@ -44,11 +72,16 @@ export default async function AdminReportsPage({
               <strong>Status:</strong> {report.status}
             </p>
             <p>
-              <strong>Explanation:</strong> {report.explanationId}
+              <strong>Category:</strong> {report.category}
             </p>
             <p>
-              <strong>Reason:</strong> {report.reason}
+              <strong>Explanation:</strong> {report.explanationId}
             </p>
+            {report.reason ? (
+              <p>
+                <strong>Reason:</strong> {report.reason}
+              </p>
+            ) : null}
             <AdminReportActions reportId={report.id} secret={secret} />
           </section>
         ))}

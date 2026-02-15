@@ -6,7 +6,8 @@ import { getClientIp } from "@/lib/request";
 const ReportSchema = z.object({
   explanationId: z.string().min(1),
   variantId: z.string().min(1).optional(),
-  reason: z.string().min(8).max(1000),
+  category: z.enum(["unsafe", "incorrect", "too_complex", "other"]),
+  reason: z.string().max(1000).optional(),
 });
 
 export async function POST(request: Request) {
@@ -16,6 +17,14 @@ export async function POST(request: Request) {
   if (!parsed.success) {
     return NextResponse.json(
       { ok: false, message: "Invalid report." },
+      { status: 400 },
+    );
+  }
+
+  const reason = parsed.data.reason?.trim();
+  if (parsed.data.category === "unsafe" && (!reason || reason.length < 8)) {
+    return NextResponse.json(
+      { ok: false, message: "Please describe what felt unsafe." },
       { status: 400 },
     );
   }
@@ -40,7 +49,8 @@ export async function POST(request: Request) {
     data: {
       explanationId: parsed.data.explanationId,
       variantId: parsed.data.variantId,
-      reason: parsed.data.reason,
+      category: parsed.data.category,
+      reason: reason && reason.length > 0 ? reason : null,
       reporterIp,
       status: "open",
     },
