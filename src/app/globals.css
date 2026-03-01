@@ -26,16 +26,16 @@
   --input-bg: rgba(15, 23, 42, 0.7);
   --input-placeholder: rgba(226, 232, 240, 0.65);
   --theme-art-opacity: 0.35;
-  --theme-art-url-space: url("/art/space.png");
-  --theme-art-url-nature: url("/art/nature.png");
-  --theme-art-url-physics: url("/art/physics.png");
-  --theme-art-url-mind: url("/art/mind.png");
-  --theme-art-url-chemistry: url("/art/chemistry.png");
-  --theme-art-url-earth: url("/art/earth.png");
-  --theme-art-url-ocean: url("/art/ocean.png");
-  --theme-art-url-engineering: url("/art/engineering.png");
-  --theme-art-url-computing: url("/art/computing.png");
-  --theme-art-url-math: url("/art/math.png");
+  --theme-art-url-space: url("/art/space.webp");
+  --theme-art-url-nature: url("/art/nature.webp");
+  --theme-art-url-physics: url("/art/physics.webp");
+  --theme-art-url-mind: url("/art/mind.webp");
+  --theme-art-url-chemistry: url("/art/chemistry.webp");
+  --theme-art-url-earth: url("/art/earth.webp");
+  --theme-art-url-ocean: url("/art/ocean.webp");
+  --theme-art-url-engineering: url("/art/engineering.webp");
+  --theme-art-url-computing: url("/art/computing.webp");
+  --theme-art-url-math: url("/art/math.webp");
   --radius: 18px;
 }
 
@@ -691,7 +691,9 @@ a {
   align-items: center;
   gap: 8px;
   font-size: 0.9rem;
-  transition: transform 0.15s ease, filter 0.2s ease;
+  transition:
+    transform 0.15s ease,
+    filter 0.2s ease;
 }
 
 .status-pill:disabled {
@@ -766,7 +768,9 @@ a {
   color: var(--text);
   padding: 6px 14px;
   font-size: 0.9rem;
-  transition: transform 0.15s ease, filter 0.2s ease;
+  transition:
+    transform 0.15s ease,
+    filter 0.2s ease;
 }
 
 .report-pill:hover {
